@@ -11,7 +11,7 @@ There are two separate ways to reach the homelab from the internet:
 
 A Cloudflare Worker gives vLLM a public, OpenAI-compatible URL. It checks a per-client API key, limits each client to 60 requests a minute, and falls back to Workers AI for chat when the GPU is unreachable. It reaches vLLM through a Cloudflare Tunnel: `cloudflared` on the GPU PC only makes outbound connections, and vLLM has no public hostname. Grafana gets the same treatment behind a Cloudflare Access login, once Access is enabled.
 
-Today this runs in Ubuntu on WSL2 on the GPU PC's Windows boot, kept up by the `WSL Keep Alive` scheduled task.
+Today this runs in Ubuntu on WSL2 on the GPU PC's Windows boot, during work sessions only (gpu-systems-lab `scripts/gpu-pc-up.sh` / `gpu-pc-down.sh`). While WSL is off the gateway answers from its Workers AI fallback.
 
 Setup, test results and runbooks: [gpu-systems-lab docs/CLOUDFLARE.md](https://github.com/zakiscoding/gpu-systems-lab/blob/main/docs/CLOUDFLARE.md).
 
