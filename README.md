@@ -67,13 +67,13 @@ Full diagrams and explanations: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 
 ## What's hosted where
 
-Checked on 2026-11-14. The laptop is the controller only: it builds, tests and deploys, and runs no services.
+Checked on 2026-12-05. The laptop is the controller only: it builds, tests and deploys, and runs no services.
 
 ### Public (Cloudflare Workers)
 
 | URL | What it is | Backend |
 |-----|------------|---------|
-| [vllm-gateway.vllm-gateway.workers.dev](https://vllm-gateway.vllm-gateway.workers.dev/health) | OpenAI-compatible LLM API: per-client keys, 60 requests/min per client, Workers AI fallback | vLLM on the GPU PC, through a tunnel |
+| [vllm-gateway.vllm-gateway.workers.dev](https://vllm-gateway.vllm-gateway.workers.dev/health) | OpenAI-compatible LLM API: per-client keys, 60 requests/min per client, Workers AI fallback | vLLM on the GPU PC during work sessions, through a tunnel; Workers AI the rest of the time |
 | [gpu-systems-lab-results.vllm-gateway.workers.dev](https://gpu-systems-lab-results.vllm-gateway.workers.dev) | Benchmark results and charts | Static |
 | [grafana-proxy.vllm-gateway.workers.dev](https://grafana-proxy.vllm-gateway.workers.dev) | Read-only homelab dashboards | iMac Grafana, through a tunnel |
 | [paper-trading.vllm-gateway.workers.dev](https://paper-trading.vllm-gateway.workers.dev) | Live market view (no login), paper trading after GitHub/Google sign-in, admin behind Cloudflare Access. Paper only, no real orders | Trading engine on the iMac, through a tunnel |
@@ -90,15 +90,17 @@ Checked on 2026-11-14. The laptop is the controller only: it builds, tests and d
 
 ### GPU PC (`zakar`, Windows boot, 100.88.71.33)
 
-| Group | Services (Docker in WSL2 Ubuntu) |
+On demand since 2026-11-14: WSL2 is off between work sessions, so nothing below uses memory when idle. `scripts/gpu-pc-up.sh` in gpu-systems-lab starts a work session and `scripts/gpu-pc-down.sh` ends it; the Windows task `GPU Nightly Benchmark` starts WSL at 03:30, runs the benchmark, and shuts it down again.
+
+| Group | Services (Docker in WSL2 Ubuntu, when WSL is up) |
 |-------|----------------------------------|
-| AI serving | `vllm-chat`: Qwen2.5-1.5B, the backend for the gateway and the web UI |
-| Monitoring | `obs-prometheus`, `obs-grafana`, `obs-dcgm-exporter`, `obs-node-exporter` |
-| GopherGrid | `scheduler-2` (follower), `gpu-worker` (RTX 5070), `cpu-worker` |
-| Scheduling | `slurmctld` + `slurmd` (native systemd in WSL2, GPU as a gres), `gg-nightly.timer` (nightly GopherGrid regression benchmark) |
+| AI serving | `vllm-chat`: Qwen2.5-1.5B, the backend for the gateway and the web UI. Started for inference work only; stopped otherwise |
+| Monitoring | `obs-prometheus`, `obs-node-exporter`; `obs-dcgm-exporter` only during the nightly run and work sessions. No local Grafana: the iMac's Grafana shows these metrics |
+| GopherGrid | `scheduler-2` (follower), `gpu-worker` (RTX 5070), `cpu-worker`: started by `gg-nightly.service` for the nightly benchmark and stopped after it |
+| Scheduling | `slurmctld` + `slurmd` (native systemd in WSL2, GPU as a gres), `gg-nightly.service` (nightly GopherGrid regression benchmark, run by the Windows task) |
 | Edge | `cloudflared` tunnel for the LLM gateway |
 
-Windows Tailscale publishes vLLM `:8000`, Grafana `:3000`, Prometheus `:9090` and the GopherGrid ports to the tailnet only (`tailscale serve`).
+Windows Tailscale publishes vLLM `:8000`, Prometheus `:9090` and the GopherGrid ports to the tailnet only (`tailscale serve`); they answer only while WSL is up. The nightly results go to the iMac's Pushgateway, so they stay visible when WSL is off.
 
 ### Not running
 
@@ -154,7 +156,7 @@ laptop; `zakar` is the GPU PC on Windows.
 | Chat backend | **Running** | `LLM_BACKEND=auto`: vLLM on whichever boot is up (in WSL2 on the Windows boot). The iMac API was mostly on the Ollama fallback until the [Colima 10-connect fix](https://github.com/zakiscoding/homelab-services/pull/4) on 2026-11-14 |
 | GPU PC, Windows: Ollama | **Off** | Replaced by vLLM in WSL2 as the Windows-boot chat backend |
 | GPU PC, Ubuntu boot | **Done** | `zak-gpu-node`, CUDA 13.2, Docker, Open MPI — [gpu-node-ubuntu.md](docs/nodes/gpu-node-ubuntu.md) |
-| vLLM serving | **Running** | Always-on, tailnet `:8000/v1`, API key; Qwen2.5-1.5B 4.4k tok/s on RTX 5070 |
+| vLLM serving | **On demand** | Runs during inference work sessions, tailnet `:8000/v1`, API key; Qwen2.5-1.5B 4.4k tok/s on RTX 5070. The public gateway falls back to Workers AI while it is off |
 | Job queue | **Done** | Postgres SSOT, leases with renew, retry backoff, Redis wake |
 | Router worker | **Done** | Routed jobs → local RTX 5070 or Modal; decision stored in `experiments` |
 | Cloud GPU burst (Modal) | **Done** | H100 / 2x H100 / L4; **$10** usage limit |
@@ -166,7 +168,7 @@ laptop; `zakar` is the GPU PC on Windows.
 | Helm + Argo CD | **Tested** | Chart for the iMac stack, 32 unit tests, Argo CD sync and selfHeal on k3d (reverts in 2–5 s) — [homelab-services#3](https://github.com/zakiscoding/homelab-services/pull/3) |
 | Infrastructure as code | **Validated** | Terraform for the Cloudflare edge (imports, R2 state), Ansible roles idempotent on test containers; no plan against the real account yet — [homelab#4](https://github.com/zakiscoding/homelab/pull/4) |
 | Cloudflare LLM gateway | **Running** | Public OpenAI-compatible API on Workers: per-client keys, 60 requests/min per client (Durable Object), Workers AI fallback when the GPU is unreachable. Reaches vLLM through a tunnel with no open ports — [details](https://github.com/zakiscoding/gpu-systems-lab/blob/main/docs/CLOUDFLARE.md) |
-| GPU PC, Windows: WSL2 | **Running** | vLLM, Prometheus, Grafana, DCGM and `cloudflared` in Ubuntu on WSL2, kept up by the `WSL Keep Alive` task. Ports bind to localhost and Windows Tailscale publishes them to the tailnet, so the iMac can reach this vLLM. The iMac's Prometheus scrapes it |
+| GPU PC, Windows: WSL2 | **On demand** | Off between work sessions (was 5.7 GB of `vmmem` when always on). `gpu-pc-up.sh` turns on the `WSL Keep Alive` task and starts the stack, `gpu-pc-down.sh` turns it off and shuts WSL down — [gpu-systems-lab#24](https://github.com/zakiscoding/gpu-systems-lab/pull/24). When up: vLLM, Prometheus, DCGM and `cloudflared` in Ubuntu on WSL2. Ports bind to localhost and Windows Tailscale publishes them to the tailnet, so the iMac can reach this vLLM. The iMac's Prometheus scrapes it |
 | Results site | **Live** | [gpu-systems-lab-results.vllm-gateway.workers.dev](https://gpu-systems-lab-results.vllm-gateway.workers.dev): benchmark results and charts, built from gpu-systems-lab. Latest: FP16 vs AWQ vs FP8 vLLM serving on the RTX 5070, run as GopherGrid jobs: FP8 works on Blackwell and gives 1.36–1.45x FP16 throughput; 4-bit AWQ halves single-request token latency; speculative decoding (n-gram or a 0.5B draft) made the 1.5B model slower |
 | Public dashboards | **Live** | [grafana-proxy.vllm-gateway.workers.dev](https://grafana-proxy.vllm-gateway.workers.dev): read-only homelab dashboards |
 | Paper-trading site | **Live** | [paper-trading.vllm-gateway.workers.dev](https://paper-trading.vllm-gateway.workers.dev): live data from the trading engine on the iMac; paper only. The native stack starts at iMac login, so a reboot needs a login to bring it back |
@@ -191,7 +193,7 @@ laptop; `zakar` is the GPU PC on Windows.
 | Roofline | **Done** | Every measured workload against the 5070's measured roofs, charted on the results site — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/18) |
 | Ray | **Done** (cluster stopped) | Ray Serve LLM vs plain vLLM (same engine): −3.6% to −25% throughput, +43 ms TTFT, bursty tokens; Ray cluster GPU PC head (tailnet-joined container) + native iMac worker: 24 ms task RTT, ~10 MB/s; cross-node DDP to macOS failed at gloo rendezvous (documented) — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/20) |
 | Engine comparison | **Done** | vLLM vs SGLang vs TensorRT-LLM, FlashAttention vs FlashInfer, 512→256 tokens on Qwen2.5-1.5B: SGLang peaks highest (5,243 tok/s), but under TTFT p95 ≤ 1 s / TPOT p95 ≤ 30 ms vLLM gives 3,048 tok/s vs TensorRT-LLM 2,518 and SGLang 1,516; one agreed 47-min `vllm-chat` window — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/21) |
-| Nightly regression tracking | **Running** | systemd timer on the GPU PC submits a matmul `benchmark` job through GopherGrid each night; >5% below the 7-run median sets a Grafana flag and a Prometheus alert. A noisy-neighbour test was flagged at 0.47–0.49x; no self-hosted runner, `vllm-chat` never stopped — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/22) |
+| Nightly regression tracking | **Running** | The Windows task `GPU Nightly Benchmark` starts WSL at 03:30, starts the GopherGrid and DCGM containers, submits a matmul `benchmark` job through GopherGrid each night; >5% below the 7-run median sets a Grafana flag and a Prometheus alert, then stops the containers and shuts WSL down (about 40 s from cold). Results go to the iMac's Pushgateway, where `GpuNightlyRegression` and `GpuNightlyJobMissing` alert on them — [homelab-services#8](https://github.com/zakiscoding/homelab-services/pull/8). A noisy-neighbour test was flagged at 0.47–0.49x; no self-hosted runner, `vllm-chat` never stopped — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/22) |
 | Measurement rigor | **Done** | `benchstat.py`: warm-up, 10 separate runs, 95% CI and recorded GPU clocks. CUDA kernels re-measured: CV ≤ 0.5%; warp-shuffle reduction is 1.8% faster than CUB (not tied), fusion 1.98x — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/23) |
 | Load balancer | **Done** | HAProxy in front of vLLM replicas: a replica kill fails 0.23% of requests with L7 retries vs 5.8% without; +1.1 ms p50 — [PR](https://github.com/zakiscoding/gpu-systems-lab/pull/15) |
 | Postgres HA lab | **Done** | Streaming replication + failover on a copy of the job-queue DB: RTO 6–8 s, 0 acknowledged commits lost; sync partition stalls writes; commit p99 traced with bpftrace/iostat/strace/perf to flush stalls on the USB-backed Colima disk — [PR](https://github.com/zakiscoding/homelab-services/pull/6) |
